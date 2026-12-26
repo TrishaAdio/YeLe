@@ -3,16 +3,33 @@ import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { DEFAULT_CONFIG, SITE_CONFIG_TAG, normalizeConfig, type SiteConfig } from "@/lib/config";
 import * as blobStore from "@/lib/storage/blob";
-import * as localStore from "@/lib/storage/local";
+import { localStore } from "@/lib/storage/local";
 import { getStorageMode } from "@/lib/storage/mode";
-import type { StoredConfig } from "@/lib/storage/types";
+import { isMissingBlobsEnvironment, netlifyStore, readBuildSnapshot } from "@/lib/storage/netlify";
+import { readStoredConfig, removeUnusedMedia, writeStoredConfig } from "@/lib/storage/proxied";
+import { storedConfigSchema, type StoredConfig } from "@/lib/storage/types";
+
+async function readNetlifyConfig(): Promise<StoredConfig | null> {
+  try {
+    return await readStoredConfig(netlifyStore);
+  } catch (error) {
+    // During `next build` on Netlify, Blobs is only reachable from build
+    // plugins; fall back to the snapshot the config-snapshot plugin wrote.
+    if (!isMissingBlobsEnvironment(error)) throw error;
+    const snapshot = await readBuildSnapshot();
+    if (snapshot === undefined) throw error;
+    return snapshot === null ? null : storedConfigSchema.parse(snapshot);
+  }
+}
 
 async function readStored(): Promise<StoredConfig | null> {
   switch (getStorageMode()) {
     case "blob":
       return blobStore.readLatestConfig();
+    case "netlify":
+      return readNetlifyConfig();
     case "local":
-      return localStore.readConfig();
+      return readStoredConfig(localStore);
     default:
       return null;
   }
@@ -51,17 +68,27 @@ export async function persistSiteConfig(next: SiteConfig, previous: SiteConfig):
   const mode = getStorageMode();
   const stored: StoredConfig = { version: 1, updatedAt: new Date().toISOString(), config: next };
 
-  if (mode === "blob") await blobStore.writeConfig(stored);
-  else if (mode === "local") await localStore.writeConfig(stored);
-  else throw new Error("Storage is not connected.");
+  if (mode === "blob") {
+    await blobStore.writeConfig(stored);
+    const inUse = new Set([next.revealImageUrl, next.revealAudioUrl]);
+    const replaced = [previous.revealImageUrl, previous.revealAudioUrl].filter(
+      (url): url is string => typeof url === "string" && !inUse.has(url),
+    );
+    if (replaced.length > 0) await blobStore.retireMedia(replaced);
+    return stored.updatedAt;
+  }
 
-  const inUse = new Set([next.revealImageUrl, next.revealAudioUrl]);
-  const replaced = [previous.revealImageUrl, previous.revealAudioUrl].filter(
-    (url): url is string => typeof url === "string" && !inUse.has(url),
-  );
-  if (replaced.length > 0) {
-    if (mode === "blob") await blobStore.retireMedia(replaced);
-    else await localStore.retireMedia(replaced);
+  const store = mode === "netlify" ? netlifyStore : mode === "local" ? localStore : null;
+  if (!store) throw new Error("Storage is not connected.");
+  await writeStoredConfig(store, stored);
+  try {
+    await removeUnusedMedia(
+      store,
+      [next.revealImageUrl, next.revealAudioUrl, previous.revealImageUrl, previous.revealAudioUrl],
+      Date.now(),
+    );
+  } catch (error) {
+    console.warn("[storage] Could not clean up unused media", error);
   }
   return stored.updatedAt;
 }

@@ -1,6 +1,6 @@
 # Surprise Countdown
 
-A waiting-room style surprise page for Vercel.
+A waiting-room style surprise page that deploys to Vercel or Netlify.
 
 - **`/`** is for visitors: a 5-minute countdown on a white screen ("Please don't close this page, otherwise the countdown will reset"), then an animated "turn up your volume to 30–40%" screen, then an audio captcha, then **your photo full screen with your sound**.
 - **`/baap`** is the admin panel: upload the photo and sound, change the countdown length and every text, preview the whole flow with a 10-second timer.
@@ -38,6 +38,26 @@ It reads `navigator.deviceMemory`, `hardwareConcurrency`, the WebGL renderer and
 
 Changes go live on the next visit; nothing needs a redeploy.
 
+## Deploy to Netlify
+
+1. Push this folder to a GitHub repository. In Netlify choose **Add new project → Import an existing project**, pick GitHub and the repository. The build settings come from `netlify.toml`; leave them as they are.
+2. Before deploying, open **Add environment variables** (or later **Project configuration → Environment variables**) and add `ADMIN_PASSWORD` (12+ characters).
+3. Deploy. Storage needs no setup: the site uses Netlify Blobs automatically.
+4. Go to `https://your-site.netlify.app/baap`, log in, upload the photo and sound, adjust the texts and press **Save changes**.
+
+If you add or change `ADMIN_PASSWORD` after the first deploy, trigger a new deploy (**Deploys → Trigger deploy → Deploy project**) so it's picked up.
+
+### Vercel and Netlify differences
+
+| | Vercel | Netlify |
+| --- | --- | --- |
+| Storage setup | Create a **Public** Blob store and connect it | Nothing to do (Netlify Blobs) |
+| How uploads travel | Browser → Vercel Blob directly | Browser → the site in 3 MB pieces → Netlify Blobs |
+| Photo limit | 20 MB, larger photos are resized | 4 MB, larger photos are resized in the browser |
+| Sound limit | 40 MB | 10 MB |
+
+Netlify functions accept about 4.5 MB per request, which is why uploads are split into pieces there, and why the limits are smaller (photos and sounds are served through the site's own function).
+
 ## Environment variables
 
 | Name | Required | Purpose |
@@ -45,7 +65,7 @@ Changes go live on the next visit; nothing needs a redeploy.
 | `ADMIN_PASSWORD` | Yes | Password for `/baap`. Changing it logs out every session. |
 | `SESSION_SECRET` | No | Extra secret mixed into the session cookie signature. |
 | `BLOB_STORE_ID`, `BLOB_WEBHOOK_PUBLIC_KEY`, `BLOB_READ_WRITE_TOKEN` | Set by Vercel | Added when you connect a Blob store. Either OIDC (`BLOB_STORE_ID`) or a read-write token works. |
-| `STORAGE_DRIVER` | No | `local` stores settings and files in `./.data` (self-hosting or local testing). Don't set it on Vercel. |
+| `STORAGE_DRIVER` | No | Forces a storage: `blob` (Vercel Blob), `netlify` (Netlify Blobs) or `local` (files in `./.data`, for self-hosting or local testing). Normally detected automatically. |
 
 ## Local development
 
@@ -55,13 +75,13 @@ cp .env.example .env.local   # then set ADMIN_PASSWORD
 npm run dev
 ```
 
-Without Blob credentials, `npm run dev` saves settings and uploads in `./.data` (gitignored), so the admin panel works offline. To use your real Blob store locally, run `vercel link` and `vercel env pull`.
+Without Blob credentials, `npm run dev` saves settings and uploads in `./.data` (gitignored), so the admin panel works offline. To use your real Vercel Blob store locally, run `vercel link` and `vercel env pull`. To try the Netlify setup locally, run `npx netlify-cli serve`.
 
 ## How it's built
 
 - Next.js 16 App Router with Cache Components. The public page is prerendered with the saved settings, so visitors get a static page from the CDN. Saving in the admin panel calls `updateTag`, which regenerates it on the next request.
-- Settings are stored as a small JSON file in Vercel Blob. Every save writes a new immutable file, so a CDN can never serve old settings.
-- Photos and sounds upload straight from the browser to Vercel Blob with presigned URLs (no 4.5 MB function limit: photos up to 20 MB, sounds up to 40 MB). Replaced files are scheduled for deletion after a day, so visitors who are mid-countdown still get the old file.
+- On Vercel, settings are a small JSON file in Vercel Blob. Every save writes a new immutable file, so a CDN can never serve old settings. Photos and sounds upload straight from the browser to Vercel Blob with presigned URLs. Replaced files are scheduled for deletion after a day, so visitors who are mid-countdown still get the old file.
+- On Netlify, settings and files live in Netlify Blobs (store `surprise-countdown`). Uploads arrive in 3 MB pieces at `/api/media-upload`, and `/api/media/<file>` serves them back with byte-range support, which iPhones need for audio. Files that neither the current nor the previous settings use are deleted a day after upload. The build command can't read Netlify Blobs, so a small build plugin (`netlify/plugins/config-snapshot`) copies the saved settings into the build first; that way the prerendered page starts with them after every deploy.
 - The admin session is an HMAC-signed, HttpOnly cookie that expires after 7 days. `/baap` is marked `noindex`, can't be framed, and every admin action re-checks the session on the server.
 - Animations use [Motion](https://motion.dev). The captcha voice clips in `public/captcha` were generated with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0); `scripts/generate-audio.py` regenerates them if you want another voice.
 

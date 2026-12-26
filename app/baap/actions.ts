@@ -10,7 +10,7 @@ import {
   sessionCookieOptions,
   verifyPassword,
 } from "@/lib/auth";
-import { SITE_CONFIG_TAG, describeConfigError, siteConfigSchema, type SiteConfig } from "@/lib/config";
+import { SITE_CONFIG_TAG, describeConfigError, isVercelBlobUrl, siteConfigSchema, type SiteConfig } from "@/lib/config";
 import { persistSiteConfig, readSiteConfigFresh } from "@/lib/site-config";
 import { getStorageMode } from "@/lib/storage/mode";
 
@@ -44,6 +44,9 @@ export type SaveResult =
 
 function friendlyStorageError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof Error && error.name === "MissingBlobsEnvironmentError") {
+    return "Netlify Blobs isn't available to this deploy. Trigger a new deploy in Netlify and try again.";
+  }
   if (/private/i.test(message)) {
     return "Your Blob store is private. This site needs a Public Blob store: create one with Access set to Public, connect it to the project and redeploy.";
   }
@@ -62,7 +65,7 @@ export async function saveSiteConfig(input: unknown): Promise<SaveResult> {
   if (mode === "none") {
     return {
       ok: false,
-      error: "Storage isn't connected. Connect a public Vercel Blob store to this project, then redeploy.",
+      error: "Storage isn't connected. On Vercel, connect a public Blob store to this project, then redeploy.",
     };
   }
 
@@ -70,8 +73,12 @@ export async function saveSiteConfig(input: unknown): Promise<SaveResult> {
   if (!parsed.success) return { ok: false, error: describeConfigError(parsed.error) };
   const next = parsed.data;
 
-  if (mode === "blob" && [next.revealImageUrl, next.revealAudioUrl].some((url) => url?.startsWith("/"))) {
-    return { ok: false, error: "This file was uploaded in local mode. Upload it again." };
+  // Files only work with the storage they were uploaded to.
+  const wrongStorage = [next.revealImageUrl, next.revealAudioUrl].some(
+    (url) => url !== null && (mode === "blob") !== isVercelBlobUrl(url),
+  );
+  if (wrongStorage) {
+    return { ok: false, error: "A photo or sound was uploaded to a different storage. Remove it and upload it again." };
   }
 
   try {

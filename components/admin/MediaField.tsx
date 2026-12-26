@@ -1,12 +1,19 @@
 "use client";
 
-import { uploadPresigned } from "@vercel/blob/client";
 import { useRef, useState, type DragEvent } from "react";
 import { DEFAULT_REVEAL_SOUND } from "@/lib/config";
-import { MEDIA_RULES, formatBytes, mediaPathname, resolveMediaType, type MediaKind } from "@/lib/media";
+import {
+  MEDIA_RULES,
+  formatBytes,
+  maxUploadBytes,
+  resolveMediaType,
+  uploadHint,
+  uploadTargetFor,
+  type MediaKind,
+} from "@/lib/media";
+import type { StorageMode } from "@/lib/storage/types";
 import { ImageIcon, MusicIcon } from "./icons";
-
-type StorageMode = "blob" | "local" | "none";
+import { shrinkPhoto, uploadMedia } from "./upload";
 
 type Props = {
   kind: MediaKind;
@@ -15,51 +22,14 @@ type Props = {
   onChange: (url: string | null) => void;
 };
 
-function uploadLocal(file: File, kind: MediaKind, onProgress: (percent: number) => void): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/local-upload");
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
-    };
-    xhr.onload = () => {
-      let body: { url?: string; error?: string } = {};
-      try {
-        body = JSON.parse(xhr.responseText);
-      } catch {
-        // handled below
-      }
-      if (xhr.status >= 200 && xhr.status < 300 && body.url) resolve(body.url);
-      else reject(new Error(body.error ?? `Upload failed (HTTP ${xhr.status})`));
-    };
-    xhr.onerror = () => reject(new Error("Network error while uploading."));
-    const form = new FormData();
-    form.append("file", file);
-    form.append("kind", kind);
-    xhr.send(form);
-  });
-}
-
-async function uploadToBlob(file: File, kind: MediaKind, contentType: string, onProgress: (percent: number) => void) {
-  // The Blob client only reports a generic error if the route refuses, so ask first.
-  const check = await fetch("/api/upload", { cache: "no-store" });
-  if (!check.ok) {
-    const body = (await check.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? `Uploads aren't available right now (HTTP ${check.status}).`);
-  }
-  const result = await uploadPresigned(mediaPathname(kind, contentType), file, {
-    access: "public",
-    handleUploadUrl: "/api/upload",
-    contentType,
-    onUploadProgress: ({ percentage }) => onProgress(Math.round(percentage)),
-  });
-  return result.url;
-}
-
 export function MediaField({ kind, url, storageMode, onChange }: Props) {
   const rule = MEDIA_RULES[kind];
+  const target = uploadTargetFor(storageMode);
+  const maxBytes = maxUploadBytes(kind, target);
+  const hint = uploadHint(kind, target);
   const inputRef = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<number | null>(null);
+  const [busyLabel, setBusyLabel] = useState("Uploading…");
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [fileInfo, setFileInfo] = useState<string | null>(null);
@@ -69,22 +39,39 @@ export function MediaField({ kind, url, storageMode, onChange }: Props) {
   async function handleFile(file: File | undefined) {
     if (!file) return;
     setError(null);
-    const contentType = resolveMediaType(kind, file);
+    let contentType = resolveMediaType(kind, file);
     if (!contentType) {
-      setError(`That file type isn't supported. ${rule.hint}.`);
+      setError(`That file type isn't supported. ${hint}`);
       return;
     }
-    if (file.size > rule.maxBytes) {
-      setError(`That file is ${formatBytes(file.size)}. The limit is ${formatBytes(rule.maxBytes)}.`);
+    if (file.size === 0) {
+      setError("That file is empty.");
       return;
     }
     setProgress(0);
     try {
-      const uploaded =
-        storageMode === "blob"
-          ? await uploadToBlob(file, kind, contentType, setProgress)
-          : await uploadLocal(file, kind, setProgress);
-      setFileInfo(`${file.name} · ${formatBytes(file.size)}`);
+      let body: Blob = file;
+      if (file.size > maxBytes) {
+        // Animated GIFs would lose their animation, so only other photos are resized.
+        let shrunk: Blob | null = null;
+        if (kind === "image" && contentType !== "image/gif") {
+          setBusyLabel("Resizing photo…");
+          shrunk = await shrinkPhoto(file, maxBytes);
+        }
+        if (!shrunk) {
+          setError(`That file is ${formatBytes(file.size)}. The limit is ${formatBytes(maxBytes)}.`);
+          return;
+        }
+        body = shrunk;
+        contentType = "image/jpeg";
+      }
+      setBusyLabel("Uploading…");
+      const uploaded = await uploadMedia(target, body, kind, contentType, setProgress);
+      setFileInfo(
+        body === file
+          ? `${file.name} · ${formatBytes(file.size)}`
+          : `${file.name} · resized to ${formatBytes(body.size)}`,
+      );
       onChange(uploaded);
     } catch (uploadError) {
       console.error(uploadError);
@@ -183,13 +170,14 @@ export function MediaField({ kind, url, storageMode, onChange }: Props) {
           <span className="text-sm font-semibold text-neutral-900">
             {isImage ? "Drop a photo or tap to upload" : "Drop a sound or tap to upload"}
           </span>
-          <span className="text-xs text-neutral-500">{rule.hint}</span>
+          <span className="text-xs text-neutral-500">{hint}</span>
           {picker}
         </label>
       )}
 
       {progress !== null && (
         <div className="flex items-center gap-3" role="status">
+          <span className="shrink-0 text-xs font-medium text-neutral-600">{busyLabel}</span>
           <div className="h-2 flex-1 overflow-hidden rounded-full bg-neutral-200">
             <div className="h-full rounded-full bg-neutral-950 transition-[width] duration-200" style={{ width: `${progress}%` }} />
           </div>

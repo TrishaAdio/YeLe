@@ -1,68 +1,87 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { MEDIA_RULES, type MediaKind } from "@/lib/media";
-import { storedConfigSchema, type StoredConfig } from "./types";
+import type { KeyValueStore } from "./kv";
 
 // Local storage keeps everything in ./.data (gitignored). It's meant for
-// `npm run dev` and self-hosting; Vercel's filesystem is read-only.
+// `npm run dev` and self-hosting; serverless filesystems are read-only.
 const DATA_DIR = path.join(/* turbopackIgnore: true */ process.cwd(), ".data");
-const CONFIG_FILE = path.join(DATA_DIR, "site-config.json");
-const MEDIA_DIR = path.join(DATA_DIR, "media");
 
-export const LOCAL_MEDIA_ROUTE = "/api/local-media/";
-const MEDIA_NAME = /^(photo|sound)-[0-9a-f-]{36}\.([a-z0-9]{2,5})$/;
+// Keys are built by our own code from validated names; this check makes sure
+// a key can never point outside DATA_DIR.
+const SAFE_KEY = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*\/?$/;
+
+function resolveKey(key: string): string {
+  if (!SAFE_KEY.test(key)) throw new Error(`Invalid storage key: ${key}`);
+  return path.join(DATA_DIR, ...key.split("/").filter(Boolean));
+}
 
 function isNotFound(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }
 
-export async function readConfig(): Promise<StoredConfig | null> {
+async function walk(dir: string, prefix: string, out: string[]): Promise<void> {
+  let entries;
   try {
-    const raw = await readFile(CONFIG_FILE, "utf8");
-    return storedConfigSchema.parse(JSON.parse(raw));
+    entries = await readdir(dir, { withFileTypes: true });
   } catch (error) {
-    if (isNotFound(error)) return null;
+    if (isNotFound(error)) return;
     throw error;
   }
-}
-
-export async function writeConfig(stored: StoredConfig): Promise<void> {
-  await mkdir(DATA_DIR, { recursive: true });
-  const temp = `${CONFIG_FILE}.${randomUUID()}.tmp`;
-  await writeFile(temp, JSON.stringify(stored, null, 2));
-  await rename(temp, CONFIG_FILE);
-}
-
-export async function saveMedia(kind: MediaKind, contentType: string, data: ArrayBuffer): Promise<string> {
-  const rule = MEDIA_RULES[kind];
-  const name = `${rule.baseName}-${randomUUID()}.${rule.types[contentType]}`;
-  await mkdir(MEDIA_DIR, { recursive: true });
-  await writeFile(path.join(MEDIA_DIR, name), Buffer.from(data));
-  return `${LOCAL_MEDIA_ROUTE}${name}`;
-}
-
-export async function readMedia(name: string): Promise<{ data: Buffer; contentType: string } | null> {
-  const match = MEDIA_NAME.exec(name);
-  if (!match) return null;
-  const kind: MediaKind = match[1] === "photo" ? "image" : "audio";
-  const contentType = Object.entries(MEDIA_RULES[kind].types).find(([, ext]) => ext === match[2])?.[0];
-  if (!contentType) return null;
-  try {
-    return { data: await readFile(path.join(MEDIA_DIR, name)), contentType };
-  } catch (error) {
-    if (isNotFound(error)) return null;
-    throw error;
+  for (const entry of entries) {
+    if (entry.name.endsWith(".tmp")) continue;
+    const key = `${prefix}${entry.name}`;
+    if (entry.isDirectory()) await walk(path.join(dir, entry.name), `${key}/`, out);
+    else out.push(key);
   }
 }
 
-export async function retireMedia(urls: string[]): Promise<void> {
-  for (const url of urls) {
-    if (!url.startsWith(LOCAL_MEDIA_ROUTE)) continue;
-    const name = url.slice(LOCAL_MEDIA_ROUTE.length);
-    if (!MEDIA_NAME.test(name)) continue;
-    await unlink(path.join(MEDIA_DIR, name)).catch(() => undefined);
-  }
-}
+export const localStore: KeyValueStore = {
+  async get(key) {
+    try {
+      return new Uint8Array(await readFile(resolveKey(key)));
+    } catch (error) {
+      if (isNotFound(error)) return null;
+      throw error;
+    }
+  },
+
+  async set(key, value) {
+    const target = resolveKey(key);
+    await mkdir(path.dirname(target), { recursive: true });
+    // Write to a temp file and rename, so readers never see half a file.
+    const temp = `${target}.${randomUUID()}.tmp`;
+    await writeFile(temp, value);
+    await rename(temp, target);
+  },
+
+  async has(key) {
+    try {
+      await stat(resolveKey(key));
+      return true;
+    } catch (error) {
+      if (isNotFound(error)) return false;
+      throw error;
+    }
+  },
+
+  async list(prefix) {
+    const keys: string[] = [];
+    const dirPrefix = prefix.endsWith("/") ? prefix : prefix.slice(0, prefix.lastIndexOf("/") + 1);
+    const dir = dirPrefix ? resolveKey(dirPrefix) : DATA_DIR;
+    await walk(dir, dirPrefix, keys);
+    return keys.filter((key) => key.startsWith(prefix));
+  },
+
+  async deletePrefix(prefix) {
+    if (prefix.endsWith("/")) {
+      await rm(resolveKey(prefix), { recursive: true, force: true });
+      return;
+    }
+    for (const key of await this.list(prefix)) {
+      await rm(resolveKey(key), { force: true });
+    }
+  },
+};
