@@ -1,0 +1,14 @@
+# Netlify settings. Vercel ignores this file.
+# Netlify detects Next.js and adds its Next.js adapter automatically.
+
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+# Copies the saved settings out of Netlify Blobs before `next build`, so the
+# prerendered page starts with them (the build command can't read Blobs).
+[[plugins]]
+  package = "/netlify/plugins/config-snapshot"

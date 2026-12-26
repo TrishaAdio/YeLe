@@ -7,19 +7,32 @@ export function SetupNotice() {
         <Logo />
         <h1 className="mt-6 text-2xl font-semibold tracking-tight">One step left: set a password</h1>
         <p className="mt-2 text-sm text-neutral-600">
-          The admin panel stays locked until the server has an <code className="rounded bg-neutral-100 px-1">ADMIN_PASSWORD</code>.
+          The admin panel stays locked until the server has an <code className="rounded bg-neutral-100 px-1">ADMIN_PASSWORD</code>{" "}
+          environment variable (12+ characters).
         </p>
-        <ol className="mt-5 list-decimal space-y-2 pl-5 text-sm text-neutral-700">
+
+        <p className="mt-5 text-sm font-semibold text-neutral-900">On Vercel</p>
+        <ol className="mt-1.5 list-decimal space-y-1.5 pl-5 text-sm text-neutral-700">
           <li>
-            In Vercel, open the project → <strong>Settings</strong> → <strong>Environment Variables</strong>.
+            Open the project → <strong>Settings</strong> → <strong>Environment Variables</strong> and add{" "}
+            <code className="rounded bg-neutral-100 px-1">ADMIN_PASSWORD</code>.
           </li>
           <li>
-            Add <code className="rounded bg-neutral-100 px-1">ADMIN_PASSWORD</code> with a long password (12+ characters).
-          </li>
-          <li>
-            Redeploy (<strong>Deployments</strong> → ⋯ → <strong>Redeploy</strong>) and reload this page.
+            <strong>Deployments</strong> → ⋯ → <strong>Redeploy</strong>, then reload this page.
           </li>
         </ol>
+
+        <p className="mt-4 text-sm font-semibold text-neutral-900">On Netlify</p>
+        <ol className="mt-1.5 list-decimal space-y-1.5 pl-5 text-sm text-neutral-700">
+          <li>
+            Open the project → <strong>Project configuration</strong> → <strong>Environment variables</strong> and add{" "}
+            <code className="rounded bg-neutral-100 px-1">ADMIN_PASSWORD</code>.
+          </li>
+          <li>
+            <strong>Deploys</strong> → <strong>Trigger deploy</strong> → <strong>Deploy project</strong>, then reload this page.
+          </li>
+        </ol>
+
         <p className="mt-5 text-xs text-neutral-500">
           Running locally? Put <code className="rounded bg-neutral-100 px-1">ADMIN_PASSWORD=…</code> in{" "}
           <code className="rounded bg-neutral-100 px-1">.env.local</code> and restart <code>npm run dev</code>.

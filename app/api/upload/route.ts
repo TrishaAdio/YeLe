@@ -1,7 +1,7 @@
 import { issueSignedToken } from "@vercel/blob";
 import { handleUploadPresigned, type HandleUploadPresignedBody } from "@vercel/blob/client";
 import { isAdmin } from "@/lib/auth";
-import { MEDIA_RULES, parseMediaPathname } from "@/lib/media";
+import { maxUploadBytes, parseMediaPathname } from "@/lib/media";
 import { getStorageMode } from "@/lib/storage/mode";
 
 const URL_LIFETIME_MS = 15 * 60 * 1000;
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
       getSignedToken: async (pathname) => {
         const target = parseMediaPathname(pathname);
         if (!target) throw new Error("Invalid upload path");
-        const { maxBytes } = MEDIA_RULES[target.kind];
+        const maxBytes = maxUploadBytes(target.kind, "direct");
         const validUntil = Date.now() + URL_LIFETIME_MS;
         const token = await issueSignedToken({
           pathname,

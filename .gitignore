@@ -43,3 +43,7 @@ next-env.d.ts
 
 # local storage mode (npm run dev / STORAGE_DRIVER=local)
 /.data
+
+# netlify
+.netlify
+.netlify-site-config.json

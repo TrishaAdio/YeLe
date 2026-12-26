@@ -12,12 +12,12 @@ import {
   siteConfigSchema,
   type SiteConfig,
 } from "@/lib/config";
+import type { StorageMode } from "@/lib/storage/types";
 import { DurationField, MessagesField, Section, Segmented, TextField, Toggle } from "./fields";
 import { GiftIcon, LinkIcon, ShieldIcon, SpeakerIcon, TimerIcon } from "./icons";
 import { Logo } from "./Logo";
 import { MediaField } from "./MediaField";
 
-type StorageMode = "blob" | "local" | "none";
 
 type Props = {
   initialConfig: SiteConfig;
@@ -286,10 +286,11 @@ export function AdminDashboard({ initialConfig, updatedAt, storageMode, loadErro
 }
 
 function StorageBanner({ mode }: { mode: StorageMode }) {
-  if (mode === "blob") {
+  if (mode === "blob" || mode === "netlify") {
     return (
       <p className="flex items-center gap-2 text-xs font-medium text-neutral-500">
-        <span className="size-2 rounded-full bg-emerald-500" /> Vercel Blob connected · uploads and changes are live
+        <span className="size-2 rounded-full bg-emerald-500" /> {mode === "blob" ? "Vercel Blob" : "Netlify Blobs"} connected ·
+        uploads and changes are live
       </p>
     );
   }
@@ -304,6 +305,7 @@ function StorageBanner({ mode }: { mode: StorageMode }) {
   return (
     <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-4 text-sm text-red-900">
       <p className="font-semibold">Storage isn&apos;t connected, so changes can&apos;t be saved yet.</p>
+      <p className="mt-1">On Netlify this works automatically. On Vercel:</p>
       <ol className="mt-2 list-decimal space-y-1 pl-5">
         <li>
           In Vercel, open your project → <strong>Storage</strong> → <strong>Create</strong> → <strong>Blob</strong>.

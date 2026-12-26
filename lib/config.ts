@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PROXIED_MEDIA_PREFIX, parseProxiedMediaName } from "@/lib/media";
 
 /** Cache tag for everything rendered from the site config. */
 export const SITE_CONFIG_TAG = "site-config";
@@ -15,14 +16,18 @@ export function captchaClipUrl(n: number): string {
 }
 
 /**
- * Media must come from our own storage: a Vercel Blob URL in production or
- * the local dev media route. This keeps arbitrary URLs (and `javascript:`
- * tricks) out of the public page.
+ * Media must come from our own storage: a Vercel Blob URL, or our media
+ * route (Netlify Blobs and local storage). This keeps arbitrary URLs (and
+ * `javascript:` tricks) out of the public page.
  */
 export function isAllowedMediaUrl(value: string): boolean {
-  if (value.startsWith("/api/local-media/")) {
-    return /^\/api\/local-media\/[A-Za-z0-9._-]+$/.test(value);
+  if (value.startsWith(PROXIED_MEDIA_PREFIX)) {
+    return parseProxiedMediaName(value.slice(PROXIED_MEDIA_PREFIX.length)) !== null;
   }
+  return isVercelBlobUrl(value);
+}
+
+export function isVercelBlobUrl(value: string): boolean {
   try {
     const url = new URL(value);
     return url.protocol === "https:" && url.hostname.endsWith(".blob.vercel-storage.com");
