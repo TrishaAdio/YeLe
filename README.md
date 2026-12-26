@@ -1,36 +1,73 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Surprise Countdown
 
-## Getting Started
+A waiting-room style surprise page for Vercel.
 
-First, run the development server:
+- **`/`** is for visitors: a 5-minute countdown on a white screen ("Please don't close this page, otherwise the countdown will reset"), then an animated "turn up your volume to 30–40%" screen, then an audio captcha, then **your photo full screen with your sound**.
+- **`/baap`** is the admin panel: upload the photo and sound, change the countdown length and every text, preview the whole flow with a 10-second timer.
+
+| Countdown | Volume check | Audio captcha | Admin |
+| --- | --- | --- | --- |
+| ![Countdown](docs/screenshots/1-countdown.jpg) | ![Volume](docs/screenshots/2-volume.jpg) | ![Captcha](docs/screenshots/3-captcha.jpg) | ![Admin](docs/screenshots/4-admin.jpg) |
+
+## How the visitor flow works
+
+1. **Countdown.** Starts when the page opens. Closing or reloading the page starts it over; locking the phone or switching tabs doesn't. The tab title shows the time left, the screen is kept awake where the browser allows it, and the browser asks "Leave site?" before closing. Rotating messages, milestone toasts (halfway, 1 minute, last 10 seconds) and tap ripples keep the wait fun.
+2. **Volume screen.** An animated volume slider shows the 30–40% target. The "I'm ready" tap also unlocks audio on iPhone and Android.
+3. **Audio captcha.** A voice says a random number from 1 to 10 (twice, after a soft chime). The number is never shown; visitors pick it from 3 options. **Replay** plays it again, **Retry** gives a new number, and a wrong answer shakes the card and plays a new number.
+4. **Reveal.** Your photo fills the screen with a flash, your sound plays, and the page goes fullscreen where supported. Without a photo, visitors get a confetti "You made it!" screen; without a sound, a short chime plays.
+
+### Animations adapt to the device
+
+The site picks an animation tier per visitor:
+
+| Tier | Who gets it | What changes |
+| --- | --- | --- |
+| `high` | 8 GB+ RAM and more than 4 CPU cores | Everything: blur transitions, particles, glow, ripples |
+| `medium` | 4 GB RAM or 3–4 cores, Data Saver on, or repeated frame drops | Same motion without blur filters and with fewer particles |
+| `low` | 2 GB RAM or less, 1–2 cores, software or no GPU, heavy frame drops, or "Reduce motion" turned on | Simple fades only, lighter timer loop |
+
+It reads `navigator.deviceMemory`, `hardwareConcurrency`, the WebGL renderer and Data Saver, then keeps measuring the real frame rate and steps down if the device struggles. Browsers that hide their specs (Safari, Firefox) earn `high` by rendering smoothly. Add `?fx=high`, `?fx=medium` or `?fx=low` to the URL to force a tier while testing; the admin preview shows the detected tier and specs in its top-left badge.
+
+## Deploy to Vercel
+
+1. Push this folder to a GitHub repository, then in Vercel choose **Add New → Project** and import it. The Next.js preset is detected automatically.
+2. Before or after the first deploy, open **Settings → Environment Variables** and add `ADMIN_PASSWORD` (12+ characters).
+3. Open **Storage → Create → Blob**, set access to **Public**, and connect it to the project (Production and Preview). Vercel adds `BLOB_STORE_ID` and the other Blob variables for you. A private store won't work, because visitors' browsers load the photo and sound directly.
+4. Redeploy (**Deployments → ⋯ → Redeploy**) so the new variables are picked up.
+5. Go to `https://your-site.vercel.app/baap`, log in, upload the photo and sound, adjust the texts and press **Save changes**. Use **Preview** to run the whole flow with a 10-second countdown.
+
+Changes go live on the next visit; nothing needs a redeploy.
+
+## Environment variables
+
+| Name | Required | Purpose |
+| --- | --- | --- |
+| `ADMIN_PASSWORD` | Yes | Password for `/baap`. Changing it logs out every session. |
+| `SESSION_SECRET` | No | Extra secret mixed into the session cookie signature. |
+| `BLOB_STORE_ID`, `BLOB_WEBHOOK_PUBLIC_KEY`, `BLOB_READ_WRITE_TOKEN` | Set by Vercel | Added when you connect a Blob store. Either OIDC (`BLOB_STORE_ID`) or a read-write token works. |
+| `STORAGE_DRIVER` | No | `local` stores settings and files in `./.data` (self-hosting or local testing). Don't set it on Vercel. |
+
+## Local development
 
 ```bash
+npm install
+cp .env.example .env.local   # then set ADMIN_PASSWORD
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Without Blob credentials, `npm run dev` saves settings and uploads in `./.data` (gitignored), so the admin panel works offline. To use your real Blob store locally, run `vercel link` and `vercel env pull`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## How it's built
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- Next.js 16 App Router with Cache Components. The public page is prerendered with the saved settings, so visitors get a static page from the CDN. Saving in the admin panel calls `updateTag`, which regenerates it on the next request.
+- Settings are stored as a small JSON file in Vercel Blob. Every save writes a new immutable file, so a CDN can never serve old settings.
+- Photos and sounds upload straight from the browser to Vercel Blob with presigned URLs (no 4.5 MB function limit: photos up to 20 MB, sounds up to 40 MB). Replaced files are scheduled for deletion after a day, so visitors who are mid-countdown still get the old file.
+- The admin session is an HMAC-signed, HttpOnly cookie that expires after 7 days. `/baap` is marked `noindex`, can't be framed, and every admin action re-checks the session on the server.
+- Animations use [Motion](https://motion.dev). The captcha voice clips in `public/captcha` were generated with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0); `scripts/generate-audio.py` regenerates them if you want another voice.
 
-## Learn More
+## Good to know
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- The countdown runs in the visitor's browser. Someone who opens developer tools can find the photo and sound URLs or skip the timer; it's built for fun, not as a lock.
+- Browsers can't read or change the system volume, so the volume screen is an instruction. The captcha is what confirms the visitor can hear sound.
+- iPhone Safari doesn't allow fullscreen for web pages. The photo still covers the whole browser window.
+- MP3 is the safest sound format: it plays on every phone. Keep files small (a few MB) so the reveal loads instantly on mobile data.
